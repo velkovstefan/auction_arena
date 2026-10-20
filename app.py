@@ -12,7 +12,7 @@ from utils import chunks, reset_state_list
 
 
 BIDDER_NUM = 2
-items = create_items('data/example/items_demo.jsonl')
+items = create_items('data/example/items_dataset.jsonl')
 
 def auction_loop_app(*args):
     global items

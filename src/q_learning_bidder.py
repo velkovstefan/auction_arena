@@ -1,23 +1,7 @@
 import json
 import random
 from collections import defaultdict
-
-CATEGORIES = [
-    'widget', 'household', 'tool', 'decor', 'gadget',
-    'appliance', 'collectible', 'instrument', 'electronics', 'equipment',
-]
-CATEGORY_IDX = {c: i for i, c in enumerate(CATEGORIES)}
-
-ACTION_WITHDRAW = 0
-ACTION_RAISE_MIN = 1
-ACTION_RAISE_MID = 2
-ACTION_RAISE_BIG = 3
-ACTIONS = [ACTION_WITHDRAW, ACTION_RAISE_MIN, ACTION_RAISE_MID, ACTION_RAISE_BIG]
-ACTION_MARKUP = {
-    ACTION_RAISE_MIN: None,   # filled in per-agent from min_markup_pct
-    ACTION_RAISE_MID: 0.25,
-    ACTION_RAISE_BIG: 0.5,
-}
+from src.bidding_config import CATEGORIES, CATEGORY_IDX, ACTIONS, NUM_ACTIONS, action_to_bid
 
 def _bucket(x: float) -> int:
     if x < 0.4:
@@ -103,16 +87,10 @@ class QLearningBidder():
         state = self.get_state(item, highest_bid)
         action = self.choose_action(state, explore=explore)
 
-        if action == ACTION_WITHDRAW:
-            bid_price = -1
-        else:
-            markup_pct = self.min_markup_pct if action == ACTION_RAISE_MIN else ACTION_MARKUP[action]
-            base = highest_bid if highest_bid > 0 else item.price
-            increase = item.price * markup_pct
-            bid_price = int(base + increase) if highest_bid > 0 else int(item.price)
-            if bid_price > self.budget:
-                action = ACTION_WITHDRAW
-                bid_price = -1
+        action, bid_price = action_to_bid(
+            action, item, highest_bid, self.budget, self.min_markup_pct
+        )
+
         self._cur_trajectory.append((state, action))
         return bid_price
 

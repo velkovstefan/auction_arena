@@ -1,10 +1,12 @@
 import argparse
 import random
 import copy
+import torch
 
 from src.item_base import create_items
 from src.q_learning_bidder import QLearningBidder
 from src.rule_bidder import RuleBidder
+from src.dqn_bidder import DQNBidder
 
 def run_item_auction(item, agents, min_markup_pct: float, max_rounds: int = 30, explore: bool = True):
         highest_bid = -1
@@ -53,11 +55,13 @@ def main():
     parser.add_argument('--items', type=str, default='data/example/items_dataset.jsonl')
     parser.add_argument('--episodes', type=int, default=5000)
     parser.add_argument('--num_qlearning', type=int, default=2)
-    parser.add_argument('--num_rule', type=int, default=2)
+    parser.add_argument('--num_rule', type=int, default=0)
+    parser.add_argument('--num_dqn', type=int, default=0)
     parser.add_argument('--budget', type=int, default=10000)
     parser.add_argument('--min_markup_pct', type=float, default=0.1)
     parser.add_argument('--alpha', type=float, default=0.1)
     parser.add_argument('--gamma', type=float, default=0.9)
+    parser.add_argument('--lr', type=float, default=1e-3)
     parser.add_argument('--epsilon_start', type=float, default=1.0)
     parser.add_argument('--epsilon_end', type=float, default=0.05)
     parser.add_argument('--epsilon_decay_episodes', type=int, default=None,
@@ -71,6 +75,7 @@ def main():
     args = parser.parse_args()
 
     random.seed(args.seed)
+    torch.manual_seed(args.seed)
 
     items = create_items(args.items)
 
@@ -94,8 +99,18 @@ def main():
              )
         )
 
+    for a in range(args.num_dqn):
+       agents.append(
+           DQNBidder(
+               name=f"DQN{a+1}", budget=args.budget, min_markup_pct=args.min_markup_pct,
+               gamma=args.gamma, epsilon=args.epsilon_start, lr=args.lr,
+           )
+       )
+
     
     q_agents = [a for a in agents if isinstance(a, QLearningBidder)]
+    dqn_agents = [a for a in agents if isinstance(a, DQNBidder)]
+
     decay_episodes = args.epsilon_decay_episodes or int(0.8 * args.episodes)
     history = {agent.name: [] for agent in agents}
 
@@ -105,6 +120,11 @@ def main():
 
         for qa in q_agents:
             qa.epsilon = eps
+        for dqn in dqn_agents:
+            st = dqn.training_stats()
+            if st:
+                print(f"    {dqn.name}: loss={st['loss']:.4f} mean_Q={st['q']:.3f} updates={st['updates']} buffer={len(dqn.buffer)}")
+
         run_episode(items=items, agents=agents, min_markup_pct=args.min_markup_pct, explore=True)
 
         if ep % args.eval_every == 0 or ep == args.episodes:
@@ -127,28 +147,30 @@ def main():
         path = os.path.join(args.out_dir, f"q_table_{qa.name}.json")
         qa.save_q_table(path)
         print(f"Saved {path} ({len(qa.q_table)} states learned)")
-
+    for dqn in dqn_agents:
+        dqn.epsilon = eps
+        dqn.save(args.episodes)
     # plot training curve
-        try:
-            import matplotlib
-            matplotlib.use('Agg')
-            import matplotlib.pyplot as plt
-    
-            plt.figure(figsize=(9, 5))
-            for name, points in history.items():
-                xs = [p[0] for p in points]
-                ys = [p[1] for p in points]
-                plt.plot(xs, ys, label=name)
-            plt.xlabel('Episode')
-            plt.ylabel(f'Profit (avg over {args.eval_episodes} greedy eval episodes)')
-            plt.title('Training curve: profit per agent over time')
-            plt.legend()
-            plt.tight_layout()
-            plot_path = os.path.join(args.out_dir, 'training_curve.png')
-            plt.savefig(plot_path, dpi=150)
-            print(f"Saved {plot_path}")
-        except Exception as e:
-            print(f"Could not save plot: {e!r}")
+    try:
+        import matplotlib
+        matplotlib.use('Agg')
+        import matplotlib.pyplot as plt
+
+        plt.figure(figsize=(9, 5))
+        for name, points in history.items():
+            xs = [p[0] for p in points]
+            ys = [p[1] for p in points]
+            plt.plot(xs, ys, label=name)
+        plt.xlabel('Episode')
+        plt.ylabel(f'Profit (avg over {args.eval_episodes} greedy eval episodes)')
+        plt.title('Training curve: profit per agent over time')
+        plt.legend()
+        plt.tight_layout()
+        plot_path = os.path.join(args.out_dir, 'training_curve.png')
+        plt.savefig(plot_path, dpi=150)
+        print(f"Saved {plot_path}")
+    except Exception as e:
+        print(f"Could not save plot: {e!r}")
 
 
 if __name__ == '__main__':

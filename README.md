@@ -32,7 +32,7 @@ Run `python3 app.py`.
 
 Run `python3 auction_workflow.py --input_dir data/example --repeat 1 --shuffle --threads 2`
 
-Note that there must be an `items_demo.jsonl` and a `bidders_demo.jsonl` file within `data/example` directory. You can set the parameters of bidders and items in these two files. 
+Note that there must be an `items_dataset.jsonl` and a `bidders_demo.jsonl` file within `data/example` directory. You can set the parameters of bidders and items in these two files. 
 
 ## Citation
 

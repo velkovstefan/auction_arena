@@ -14,7 +14,7 @@ class Item():
         self.category = category
         self.condition = condition
         self.rarity = rarity
-        self.brend_tier = brand_tier
+        self.brand_tier = brand_tier
 
     def get_desc(self):
         return f"{self.name}, starting at ${int(self.price)}."
