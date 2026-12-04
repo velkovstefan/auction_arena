@@ -2,6 +2,7 @@ import json
 import random
 from collections import defaultdict
 from src.bidding_config import CATEGORIES, CATEGORY_IDX, ACTIONS, NUM_ACTIONS, action_to_bid
+from .item_base import Item
 
 def _bucket(x: float) -> int:
     if x < 0.4:
@@ -83,7 +84,7 @@ class QLearningBidder():
         
         return random.choice(best)
 
-    def act(self, item, highest_bid: int, explore: bool = True):
+    def act(self, item: Item, highest_bid: int, explore: bool = True):
         state = self.get_state(item, highest_bid)
         action = self.choose_action(state, explore=explore)
 

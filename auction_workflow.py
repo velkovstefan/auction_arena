@@ -11,6 +11,7 @@ from utils import trace_back
 
 
 LOG_DIR = 'logs'
+RL_MODELS = ('q-learning', 'DDQN')
 enable_gr = gr.update(interactive=True)
 disable_gr = gr.update(interactive=False)
 
@@ -122,6 +123,8 @@ def run_auction(
             for i, (msg, bidder) in enumerate(zip(_msgs, _bidder_list)):
                 if bidder.model_name == 'rule':
                     bid_price = bidder.bid_rule(auctioneer.prev_round_max_bid, auctioneer.min_markup_pct)
+                elif bidder.model_name in RL_MODELS:
+                    bid_price = bidder.bid_rl(auctioneer.prev_round_max_bid, auctioneer.min_markup_pct)
                 else:
                     bid_price = parse_bid_price(auctioneer, bidder, msg)
 
@@ -129,6 +132,9 @@ def run_auction(
                 while True:
                     fail_msg = bidder.bid_sanity_check(bid_price, auctioneer.prev_round_max_bid, auctioneer.min_markup_pct)
                     if fail_msg is None: 
+                        break
+                    if bidder.model_name in RL_MODELS:
+                        bid_price = -1        # invalid bid from an RL agent: withdraw
                         break
                     else:
                         bidder.need_input = True   # enable input from demo

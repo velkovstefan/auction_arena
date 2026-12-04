@@ -27,6 +27,11 @@ from .prompt_base import (
     SYSTEM_MESSAGE,
 )
 import sys
+
+from typing import List, Any
+from .q_learning_bidder import QLearningBidder
+from .dqn_bidder import DQNBidder
+from .item_base import Item
 sys.path.append('..')
 from utils import LoadJsonL, extract_jsons_from_text, extract_numbered_list, trace_back
 
@@ -49,6 +54,10 @@ _ANSI_COLORS = {
     'magenta': '35', 'cyan': '36', 'white': '37',
 }
 
+RL_MODEL_DIR = '.'
+RL_QTABLE_FILE = 'q_table_Q1.json'
+RL_DQN_NAME = 'DQN1'      # the name used in training, since the file is dqn_<name>_<episode>.pt
+RL_DQN_EPISODE = '5000'
 
 def get_colored_text(text: str, color: str = 'green') -> str:
     '''Small local replacement for langchain.input.get_colored_text (module removed in newer langchain).'''
@@ -152,6 +161,7 @@ class Bidder(BaseModel):
     enable_learning: bool = False
     
     llm: GeminiChat = None
+    rl_agent: QLearningBidder | DQNBidder | None = None
     openai_cost = 0
     llm_token_count = 0
     
@@ -230,12 +240,28 @@ class Bidder(BaseModel):
         self.profit_history.append(self.profit)
 
     def _parse_llm(self):
-        if 'gemini' or 'gemma' in self.model_name:
+        if 'gemini' in self.model_name or 'gemma' in self.model_name:
             self.llm = GeminiChat(model_name=self.model_name, temperature=self.temperature)
+        elif 'q-learning' in self.model_name or 'DDQN' in self.model_name:
+            self.llm = None
+            self.rl_agent = self._make_rl_agent()
         elif 'rule' in self.model_name or 'human' in self.model_name:
             self.llm = None
         else:
             raise NotImplementedError(self.model_name)
+
+    def _make_rl_agent(self):
+        # imported here so torch is only loaded when an RL bidder is selected
+        if 'q-learning' in self.model_name:
+            from .q_learning_bidder import QLearningBidder
+            agent = QLearningBidder(name=self.name, budget=self.budget)
+            agent.load_q_table(os.path.join(RL_MODEL_DIR, RL_QTABLE_FILE))
+        else:
+            from .dqn_bidder import DQNBidder
+            agent = DQNBidder(name=RL_DQN_NAME, budget=self.budget)
+            agent.load(RL_DQN_EPISODE, out_dir=RL_MODEL_DIR)
+            agent.epsilon = 0.0
+        return agent
     
     # def _rotate_openai_org(self):
     #     # use two organizations to avoid rate limit
@@ -269,7 +295,7 @@ class Bidder(BaseModel):
         value = item.true_value * (1 + self.overestimate_percent / 100)
         return int(value)
     
-    def _get_cur_item(self, key=None):
+    def _get_cur_item(self, key=None)->Item:
         if self.cur_item_id < len(self.items):
             if key is not None:
                 return self.items[self.cur_item_id].__dict__[key]
@@ -307,7 +333,7 @@ class Bidder(BaseModel):
     # ********** Main Instructions and Functions ********** #
     
     def learn_from_prev_auction(self, past_learnings, past_auction_log):
-        if not self.enable_learning or 'rule' in self.model_name or 'human' in self.model_name:
+        if not self.enable_learning or 'rule' in self.model_name or 'q-learning' in self.model_name or 'DDQN' in self.model_name or 'human' in self.model_name:
             return ''
         
         instruct_learn = INSTRUCT_LEARNING_TEMPLATE.format(
@@ -369,7 +395,7 @@ class Bidder(BaseModel):
         Plan for bidding with auctioneer's instruction and items information for customize estimated value.
         plan = plan(system_message, instruct_plan)
         '''
-        if 'rule' in self.model_name: 
+        if 'rule' in self.model_name  or 'q-learning' in self.model_name or 'DDQN' in self.model_name: 
             # self.cur_plan = ', '.join([x.name for x in self._choose_items(self.budget, self.items)])
             # self.dialogue_history += [
             #     HumanMessage(content=plan_instruct),
@@ -480,12 +506,33 @@ class Bidder(BaseModel):
         
         return msg
     
+    def bid_rl(self, cur_bid: int, min_markup_pct: float = 0.1):
+        '''Bid with the trained Q-learning / DDQN agent (greedy, no exploration).'''
+        cur_item = self._get_cur_item()
+        print(cur_item);
+        agent = self.rl_agent
+        # keep the agent's view of the world in sync with this bidder
+        agent.min_markup_pct = min_markup_pct
+        agent.budget = self.budget
+        agent.initial_budget = self.original_budget
+
+        msg = agent.act(cur_item, cur_bid, explore=False)
+        msg = -1 if msg is None or msg < 0 else int(msg)
+
+        content = f'The current highest bid for {cur_item.name} is ${cur_bid}. '
+        content += "I'm out!" if msg < 0 else f"I bid ${msg}! ({self.model_name} generated)"
+        self.dialogue_history += [
+            HumanMessage(content=''),
+            AIMessage(content=content)
+        ]
+        return msg
+    
     def bid(self, bid_instruct):
         '''
         Bid for an item with auctioneer's instruction and bidding history.
         bid_history = bid(system_message, instruct_plan, plan, bid_history)
         '''
-        if self.model_name == 'rule':
+        if self.model_name == 'rule'  or 'q-learning' in self.model_name or 'DDQN' in self.model_name :
             return ''
         
         bid_msg = HumanMessage(content=bid_instruct)
@@ -543,8 +590,10 @@ class Bidder(BaseModel):
         self.budget_history.append(self.budget)
         self.profit_history.append(self.profit)
         
-        if self.model_name == 'rule': 
-            self.rule_bid_cnt = 0   # reset bid count for rule bidder
+        if self.model_name == 'rule' or 'q-learning' in self.model_name or 'DDQN' in self.model_name:
+            self.rule_bid_cnt = 0
+            if self.rl_agent is not None:
+                self.rl_agent._cur_trajectory = []
             return ''
         
         messages = [SystemMessage(content=self.system_message)]
@@ -615,7 +664,7 @@ class Bidder(BaseModel):
         '''
         plan = replan(system_message, instruct_plan, prev_plan, status_quo + (learning) + instruct_replan)
         '''
-        if self.model_name == 'rule': 
+        if self.model_name == 'rule' or 'q-learning' in self.model_name or 'DDQN' in self.model_name: 
             self.withdraw = False
             self.cur_item_id += 1
             return ''
@@ -746,7 +795,7 @@ class Bidder(BaseModel):
         return ""
     
     def _status_json_to_text(self, data: dict):
-        if 'rule' in self.model_name: return ''
+        if 'rule' in self.model_name  or 'q-learning' in self.model_name or 'DDQN' in self.model_name: return ''
         
         # Extract and format remaining budget
         structured_text = f"* Remaining Budget: ${data.get('remaining_budget', 'unknown')}\n\n"

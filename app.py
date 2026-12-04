@@ -140,6 +140,8 @@ with gr.Blocks(css=customCSS, theme=small_and_beautiful_theme) as demo:
                             model_name = gr.Dropdown(
                                 choices=[
                                     'rule',
+                                    'q-learning',
+                                    'DDQN',
                                     'gemini-3.5-flash-lite',
                                     'gemini-3.1-flash-lite',
                                     'gemma-4-31b-it',
